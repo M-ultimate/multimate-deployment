@@ -1,0 +1,47 @@
+# Single-host evaluation install of M-Ultimate v0.1.
+#   cp compose/.env.example compose/.env   # then set real passwords
+#   docker compose -f compose/compose.yaml --env-file compose/.env up -d
+#   docker compose -f compose/compose.yaml exec -e MULTIMATE_BOOTSTRAP_PASSWORD server \
+#       multimate-server bootstrap-owner --username admin
+# The REST API is bound to localhost only: put a TLS reverse proxy in front of it.
+name: multimate
+
+services:
+  db:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: multimate
+      POSTGRES_PASSWORD: ${MULTIMATE_DB_PASSWORD:?set MULTIMATE_DB_PASSWORD}
+      POSTGRES_DB: multimate
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U multimate"]
+      interval: 5s
+      retries: 20
+
+  server:
+    # Published by the CI of github.com/M-ultimate/multimate-core. To build locally instead:
+    #   docker build -t ghcr.io/m-ultimate/multimate-server:main https://github.com/M-ultimate/multimate-core.git#main
+    image: ghcr.io/m-ultimate/multimate-server:${MULTIMATE_VERSION:-main}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MULTIMATE_DATABASE_URL: postgres://multimate:${MULTIMATE_DB_PASSWORD}@db/multimate
+      MULTIMATE_ORG: ${MULTIMATE_ORG:-Default}
+      MULTIMATE_SERVER_NAMES: ${MULTIMATE_SERVER_NAMES:-localhost,127.0.0.1}
+      MULTIMATE_BOOTSTRAP_PASSWORD: ${MULTIMATE_BOOTSTRAP_PASSWORD:-}
+      RUST_LOG: info
+    volumes:
+      - data:/var/lib/multimate
+    ports:
+      - "127.0.0.1:8080:8080"   # REST (console, CLI)
+      - "8444:8444"             # enrollment, server TLS
+      - "8445:8445"             # agents and collectors, mutual TLS
+
+volumes:
+  db:
+  data:

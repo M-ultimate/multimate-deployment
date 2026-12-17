@@ -1,0 +1,38 @@
+name: e2e
+on:
+  push: { branches: [main] }
+  pull_request:
+  schedule: [{ cron: "17 3 * * *" }]   # nightly against every repo's main
+permissions: { contents: read }
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    env:
+      MULTIMATE_REPOS: ${{ github.workspace }}
+      MULTIMATE_ADMIN_URL: postgres://postgres:postgres@localhost/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: multimate-deployment }
+      - uses: actions/checkout@v4
+        with: { repository: M-ultimate/multimate-core, path: multimate-core }
+      - uses: actions/checkout@v4
+        with: { repository: M-ultimate/multimate-agent, path: multimate-agent }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: psql "$MULTIMATE_ADMIN_URL" -c "CREATE ROLE multimate LOGIN PASSWORD 'multimate-dev';"
+      - run: cd multimate-core && cargo build -p multimate-server
+      - run: cd multimate-agent && cargo build
+      - run: ./multimate-deployment/lab/e2e.sh | tee e2e.log
+      - name: assertions
+        run: |
+          grep -q '^enrolled as' e2e.log
+          grep -q 'MU-ENR-001' e2e.log
+          grep -q '"status": "online"' e2e.log
+          grep -q '^exited' e2e.log
+          grep -q '"valid":true' e2e.log
+          grep -q '"first_invalid_seq": 3' e2e.log
